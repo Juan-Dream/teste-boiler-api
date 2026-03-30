@@ -1,0 +1,101 @@
+{{> terragrunt_include }}
+
+# -----------------------------------------------------------------------------
+# 1) Dependencia opcional do modulo APIGW
+# -----------------------------------------------------------------------------
+# - Lambda "default" (HTTP): use junto com o modulo ../apigw
+# - Lambda "textract" (S3): pode nao ter modulo apigw
+#
+# Se ../apigw/terragrunt.hcl nao existir, os campos de API ficam vazios
+# e as rotas HTTP nao sao criadas.
+locals {
+  has_apigw_module = fileexists("${get_terragrunt_dir()}/../apigw/terragrunt.hcl")
+}
+
+dependency "apigw" {
+  config_path = "../apigw"
+  enabled     = local.has_apigw_module
+
+  mock_outputs = {
+    api_gateway_id            = "mock-api-id"
+    api_gateway_execution_arn = "arn:aws:execute-api:us-east-1:123456789012:mock-id"
+    api_gateway_endpoint      = "https://mock.execute-api.us-east-1.amazonaws.com"
+  }
+}
+
+# -----------------------------------------------------------------------------
+# 2) Inputs do modulo lambda
+# -----------------------------------------------------------------------------
+inputs = {
+  api_gateway_id            = local.has_apigw_module ? dependency.apigw.outputs.api_gateway_id : ""
+  api_gateway_execution_arn = local.has_apigw_module ? dependency.apigw.outputs.api_gateway_execution_arn : ""
+  api_gateway_endpoint      = local.has_apigw_module ? dependency.apigw.outputs.api_gateway_endpoint : ""
+
+  # IMPORTANTE:
+  # A chave do lambda_configs deve ser IGUAL ao nome da pasta em apps/lambdas/<nome>
+  lambda_configs = {
+    "{{#if name}}{{name}}{{else}}example-lambda{{/if}}" = {
+      # -----------------------------------------------------------------------
+      # 2.1) Runtime
+      # -----------------------------------------------------------------------
+      memory_size = 512
+      timeout     = 120
+
+      # -----------------------------------------------------------------------
+      # 2.2) Variaveis de ambiente literais
+      # -----------------------------------------------------------------------
+      environment = {
+        LOG_LEVEL = "INFO"
+
+        # Exemplo rapido (nao sensivel para dev/teste):
+        API_TOKEN = "CHANGE_ME"
+      }
+
+      # -----------------------------------------------------------------------
+      # 2.3) Secrets vindos do SSM
+      # -----------------------------------------------------------------------
+      # Mapa no formato: VARIAVEL_DE_AMBIENTE = "/caminho/no/ssm"
+      #
+      # Para usar SSM no API_TOKEN:
+      # 1) remova API_TOKEN do bloco environment
+      # 2) descomente o exemplo abaixo em secrets
+      #
+      # Exemplo considerando o padrao do modulo ssm:
+      # /<project_name>-<NAMESPACE>/<KEY>
+      # API_TOKEN = "/{{project_name}}-DEFAULT/API_TOKEN"
+      secrets = {
+        # API_TOKEN = "/{{project_name}}-DEFAULT/API_TOKEN"
+      }
+
+      # -----------------------------------------------------------------------
+      # 2.4) Eventos de trigger
+      # -----------------------------------------------------------------------
+      # Opcao A) Lambda HTTP (default)
+      events = {
+        api = {
+          method = "GET"
+          path   = "/{{#if name}}{{name}}{{else}}example{{/if}}"
+        }
+
+        # Opcao B) Lambda S3 (textract)
+        # Descomente este bloco e remova o bloco "api" acima quando for S3.
+        # s3 = {
+        #   bucket = "{{project_name}}-uploads"
+        #   events = ["s3:ObjectCreated:*"]
+        #   prefix = "inputs/"
+        # }
+      }
+
+      # -----------------------------------------------------------------------
+      # 2.5) Policies IAM da funcao
+      # -----------------------------------------------------------------------
+      # Mapa no formato:
+      # <nome_policy> = {
+      #   effect    = "Allow"
+      #   actions   = ["service:Action"]
+      #   resources = ["arn:..."]
+      # }
+      policies = {}
+    }
+  }
+}

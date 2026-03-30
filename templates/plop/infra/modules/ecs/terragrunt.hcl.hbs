@@ -1,0 +1,5 @@
+{{> terragrunt_include }}
+
+dependencies {
+  paths = ["../ecr", "../ssm", "../s3", "../bedrock-guardrails", "../iam"]
+}

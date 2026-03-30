@@ -1,0 +1,11 @@
+# 1. Puxa o cabecalho (que esta em partials/project_header.toml.hbs)
+{{> project_header desc="Lambda base para API Gateway gerada via Plop" }}
+
+# 2. Declara apenas as dependencias especificas desta Lambda
+dependencies = [
+    "pydantic-settings>=2.4.0",
+    "boto3>=1.34.0",
+]
+
+# 3. Puxa as regras globais e os scripts (que estao em partials/tooling.toml.hbs)
+{{> tooling_toml }}

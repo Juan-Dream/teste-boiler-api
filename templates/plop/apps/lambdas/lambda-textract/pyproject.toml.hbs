@@ -1,0 +1,12 @@
+# 1. Puxa o cabeçalho (que está em partials/project_header.toml.hbs)
+{{> project_header desc="Worker S3 para Textract gerado via Plop" }}
+
+# 2. Declara apenas as dependências específicas desta Lambda
+dependencies = [
+    "pydantic-settings>=2.4.0",
+    "amazon-textract-textractor (>=1.9.2,<2.0.0)",
+    "boto3>=1.34.0",
+]
+
+# 3. Puxa as regras globais e os scripts (que estão em partials/tooling.toml.hbs)
+{{> tooling_toml }}

@@ -1,0 +1,140 @@
+name: Lambda Infra
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "apps/lambdas/**"
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ROLE: arn:aws:iam::832274484354:role/github-actions-oidc # Altere para o ARN da sua role provisionada na conta AWS
+  TG_NON_INTERACTIVE: "true"
+
+concurrency:
+  group: lambda-infra-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  precheck:
+    runs-on: ubuntu-latest
+    outputs:
+      module_exists: ${{ steps.check.outputs.module_exists }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check lambda infra module
+        id: check
+        run: |
+          if [ -d "infra/modules/lambda" ]; then
+            echo "module_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "module_exists=false" >> "$GITHUB_OUTPUT"
+            echo "infra/modules/lambda not found. Skipping workflow."
+          fi
+
+  plan-non-main:
+    needs: precheck
+    if: needs.precheck.outputs.module_exists == 'true' && github.ref_name != 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      TERRAGRUNT_NON_INTERACTIVE: "true"
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Install Terragrunt
+        run: |
+          TG_VERSION=0.77.22
+          curl -sSL -o terragrunt "https://github.com/gruntwork-io/terragrunt/releases/download/v${TG_VERSION}/terragrunt_linux_amd64"
+          chmod +x terragrunt
+          sudo mv terragrunt /usr/local/bin/terragrunt
+          terragrunt --version
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terragrunt init
+        working-directory: infra/modules/lambda
+        run: terragrunt init -input=false -no-color
+
+      - name: Terragrunt plan
+        shell: bash
+        working-directory: infra/modules/lambda
+        run: |
+          set +e
+          terragrunt plan -input=false -no-color -detailed-exitcode | tee plan.log
+          exit_code=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$exit_code" -eq 1 ]; then
+            echo "Plan failed."
+            exit 1
+          fi
+
+          if [ "$exit_code" -eq 0 ]; then
+            echo "No changes." >> "$GITHUB_STEP_SUMMARY"
+          else
+            summary_line=$(grep -E 'Plan: [0-9]+ to add, [0-9]+ to change, [0-9]+ to destroy\.' plan.log | tail -1 || true)
+            if [ -n "$summary_line" ]; then
+              echo "$summary_line" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Changes detected." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+  deploy-main:
+    needs: precheck
+    if: needs.precheck.outputs.module_exists == 'true' && github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      TERRAGRUNT_NON_INTERACTIVE: "true"
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Install Terragrunt
+        run: |
+          TG_VERSION=0.77.22
+          curl -sSL -o terragrunt "https://github.com/gruntwork-io/terragrunt/releases/download/v${TG_VERSION}/terragrunt_linux_amd64"
+          chmod +x terragrunt
+          sudo mv terragrunt /usr/local/bin/terragrunt
+          terragrunt --version
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terragrunt init
+        working-directory: infra/modules/lambda
+        run: terragrunt init -input=false -no-color
+
+      - name: Terragrunt apply (main only)
+        working-directory: infra/modules/lambda
+        run: terragrunt apply -auto-approve -input=false -no-color

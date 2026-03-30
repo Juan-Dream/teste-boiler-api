@@ -1,0 +1,17 @@
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    """Centralized application settings loaded from environment variables."""
+
+    api_token: str = Field(default="", alias="API_TOKEN")
+
+    model_config = {
+        "env_file": ".env",
+        "extra": "ignore",
+    }
+
+
+# Export a singleton settings instance
+settings = Settings()

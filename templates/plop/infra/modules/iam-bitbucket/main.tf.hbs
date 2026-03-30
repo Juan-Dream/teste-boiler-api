@@ -1,0 +1,67 @@
+data "aws_iam_account_alias" "current" {}
+
+locals {
+  # Substitua <WORKSPACE_ID> pelo nome amigável do seu workspace no Bitbucket
+  bitbucket_url = "https://api.bitbucket.org/2.0/workspaces/<BITBUCKET_WORKSPACE_ID>/pipelines-config/identity/oidc"
+
+  # Substitua <WORKSPACE_UUID> pelo UUID do workspace (encontrado nas configurações do Bitbucket)
+  bitbucket_audience = "ari:cloud:bitbucket::workspace/<BITBUCKET_WORKSPACE_UUID>"
+
+  region = "us-east-1"
+  name   = var.project_name
+
+  tags = {
+    app        = "${local.name}-agentic"
+    managed_by = "terraform"
+  }
+}
+
+data "tls_certificate" "bitbucket" {
+  url = local.bitbucket_url
+}
+
+resource "aws_iam_openid_connect_provider" "bitbucket" {
+  url = local.bitbucket_url
+
+  client_id_list = [
+    local.bitbucket_audience
+  ]
+
+  thumbprint_list = [data.tls_certificate.bitbucket.certificates[0].sha1_fingerprint]
+
+  tags = local.tags
+}
+
+resource "aws_iam_role" "bitbucket_oidc" {
+  name = "bitbucket-oidc"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          Federated = aws_iam_openid_connect_provider.bitbucket.arn
+        }
+        Action = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "${replace(local.bitbucket_url, "https://", "")}:aud" : local.bitbucket_audience
+          }
+        }
+      }
+    ]
+  })
+
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "ecr_full" {
+  role       = aws_iam_role.bitbucket_oidc.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryFullAccess"
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_full" {
+  role       = aws_iam_role.bitbucket_oidc.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonECS_FullAccess"
+}

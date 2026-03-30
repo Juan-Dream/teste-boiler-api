@@ -1,0 +1,44 @@
+data "aws_caller_identity" "current" {}
+
+locals {
+  name       = var.project_name
+  region     = "us-east-1"
+  account_id = data.aws_caller_identity.current.account_id
+
+  tags = {
+    app        = "${local.name}-agentic"
+    managed_by = "terraform"
+  }
+}
+
+
+module "ecr" {
+  source  = "terraform-aws-modules/ecr/aws"
+  version = "2.4.0"
+
+  repository_name                 = "${local.name}-agentic"
+  repository_image_tag_mutability = "MUTABLE"
+
+  repository_read_write_access_arns = ["arn:aws:iam::${local.account_id}:root"]
+  create_lifecycle_policy           = true
+  repository_lifecycle_policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1,
+        description  = "Keep last X images",
+        selection = {
+          tagStatus   = "any",
+          countType   = "imageCountMoreThan",
+          countNumber = 60
+        },
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+
+  repository_force_delete = true
+
+  tags = local.tags
+}

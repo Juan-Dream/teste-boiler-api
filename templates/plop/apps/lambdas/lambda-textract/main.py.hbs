@@ -1,0 +1,85 @@
+import logging
+import os
+import urllib.parse
+from typing import Any, Protocol, cast
+
+import boto3
+from textractor import Textractor
+
+# Logging configuration
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
+class S3Client(Protocol):
+    def put_object(
+        self,
+        *,
+        Bucket: str,
+        Key: str,
+        Body: bytes,
+        ContentType: str,
+    ) -> Any: ...
+
+
+# Clients initialization
+session = boto3.Session()
+s3_client = cast(S3Client, boto3.client("s3"))
+extractor: Any = Textractor(region_name=session.region_name or "us-east-1")
+
+
+def process_textract_document(*, bucket: str, key: str) -> str:
+    """Run Textract on an S3 object and return extracted text."""
+    s3_uri = f"s3://{bucket}/{key}"
+    logger.info(f"Starting Textract analysis for: {os.path.basename(key)}...")
+
+    # save_image=False avoids dependency issues with pdf2image/poppler
+    document = extractor.start_document_text_detection(
+        file_source=s3_uri, save_image=False
+    )
+    extracted_text = document.get_text()
+
+    logger.info(f"Analysis complete. Job ID: {document.job_id}")
+    return extracted_text
+
+
+def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    """S3 Event Worker: Triggered by upload, processes PDF, and saves clean .txt to outputs/"""
+
+    try:
+        # 1. Extract S3 event information
+        record = event["Records"][0]
+        s3_bucket = record["s3"]["bucket"]["name"]
+        s3_key = urllib.parse.unquote_plus(
+            record["s3"]["object"]["key"], encoding="utf-8"
+        )
+
+        logger.info(f"[S3 EVENT] File detected: s3://{s3_bucket}/{s3_key}")
+
+        # 2. Prepare output filename (.txt)
+        base_name = os.path.basename(s3_key)
+        name_without_ext, _ = os.path.splitext(base_name)
+        output_key = f"outputs/{name_without_ext}.txt"
+
+        # 3. Call AWS Textract (Using Textractor library)
+        extracted_text = process_textract_document(bucket=s3_bucket, key=s3_key)
+
+        # 4. Save clean .txt to outputs/ folder
+        s3_client.put_object(
+            Bucket=s3_bucket,
+            Key=output_key,
+            Body=extracted_text.encode("utf-8"),
+            ContentType="text/plain",
+        )
+        logger.info(f"Result saved successfully to: s3://{s3_bucket}/{output_key}")
+
+        return {"statusCode": 200, "body": "Processing completed successfully"}
+
+    except KeyError:
+        logger.error(
+            "Error: Invalid event format. Lambda was not triggered by an S3 event."
+        )
+        raise
+    except Exception as e:
+        logger.error(f"Critical error during processing: {str(e)}", exc_info=True)
+        raise e

@@ -1,0 +1,7 @@
+output "lambda_api_endpoints" {
+  description = "Endpoints públicos das Lambdas integradas ao API Gateway"
+  value = {
+    for name, config in local.api_lambdas :
+    name => "${var.api_gateway_endpoint}${config.events.api.path}"
+  }
+}

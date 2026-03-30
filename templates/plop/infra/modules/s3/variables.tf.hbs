@@ -1,0 +1,17 @@
+{{> project_name_variable }}
+
+variable "buckets" {
+  type = map(object({
+    versioning_enabled    = bool
+    block_public_acls       = bool
+    block_public_policy     = bool
+    ignore_public_acls      = bool
+    restrict_public_buckets = bool
+    object_ownership        = string
+    lifecycle_rules         = list(any)
+    
+    policy = optional(string) 
+
+  }))
+  description = "Um mapa de buckets S3 a serem criados."
+}

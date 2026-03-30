@@ -1,0 +1,282 @@
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+data "aws_partition" "current" {}
+
+locals {
+  lambdas_base_dir = abspath("${path.module}/../../../apps/lambdas")
+  name             = var.project_name
+
+  # Pastas que existem fisicamente no disco e possuem código Python
+  physical_folders = toset([
+    for p in fileset(local.lambdas_base_dir, "*/*.py") : dirname(p)
+  ])
+
+  # A VERDADE ABSOLUTA: Lambdas configuradas QUE existem no disco
+  active_lambdas = {
+    for name, config in var.lambda_configs : name => config
+    if contains(local.physical_folders, name)
+  }
+
+  api_gateway_enabled = var.api_gateway_id != "" && var.api_gateway_execution_arn != "" && var.api_gateway_endpoint != ""
+
+  api_lambdas = {
+    for k, v in local.active_lambdas : k => v
+    if try(v.events.api, null) != null && local.api_gateway_enabled
+  }
+
+  s3_event_lambdas = {
+    for name, config in local.active_lambdas : name => {
+      bucket = config.events.s3.bucket
+      events = try(config.events.s3.events, ["s3:ObjectCreated:Put"])
+      prefix = try(config.events.s3.prefix, null)
+      suffix = try(config.events.s3.suffix, null)
+    }
+    if try(config.events.s3, null) != null
+  }
+
+  s3_notifications_by_bucket = {
+    for b in toset([for v in values(local.s3_event_lambdas) : v.bucket]) :
+    b => [
+      for name, cfg in local.s3_event_lambdas :
+      merge(cfg, { lambda_name = name })
+      if cfg.bucket == b
+    ]
+  }
+
+  ssm_fetches = merge([
+    for lambda_name, config in local.active_lambdas : {
+      for env_key, ssm_path in try(config.secrets, {}) :
+      "${lambda_name}-${env_key}" => ssm_path
+    }
+  ]...)
+}
+
+# ================================================================================================================
+# 1. FETCHES E BUILD EXTERNO
+# ================================================================================================================
+
+data "aws_ssm_parameter" "env_vars" {
+  for_each = local.ssm_fetches
+  name     = each.value
+}
+
+data "external" "lambda_build" {
+  for_each = local.active_lambdas
+
+  program = ["python3", abspath("${path.module}/../../../scripts/lambda_builder.py")]
+
+  query = {
+    lambda_path = "${local.lambdas_base_dir}/${each.key}"
+    source_hash = sha256(join("", [
+      for f in toset(concat(
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.py")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.json")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.yaml")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.yml")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.txt")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.jinja")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "**/*.sql")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "pyproject.toml")),
+        tolist(fileset("${local.lambdas_base_dir}/${each.key}", "poetry.lock"))
+      )) :
+      filesha256("${local.lambdas_base_dir}/${each.key}/${f}")
+      if !startswith(f, "dist/")
+      && !startswith(f, ".build_temp/")
+      && !startswith(f, "__pycache__/")
+      && !startswith(f, ".venv/")
+      && !startswith(f, ".git/")
+      && f != ".build_manifest.json"
+      && f != "Dockerfile"
+    ]))
+  }
+}
+
+# ================================================================================================================
+# 2. INFRAESTRUTURA DE CONTAINER (Só acionada se o pacote > 200MB)
+# ================================================================================================================
+
+module "ecr" {
+  source  = "terraform-aws-modules/ecr/aws"
+  version = "2.4.0"
+
+  for_each = {
+    for k, v in local.active_lambdas : k => v
+    if data.external.lambda_build[k].result.deploy_type == "Image"
+  }
+
+  repository_name                 = "${local.name}-${each.key}"
+  repository_image_tag_mutability = "MUTABLE"
+  repository_force_delete         = true
+
+  create_lifecycle_policy = true
+  repository_lifecycle_policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1,
+        description  = "Manter apenas as ultimas 60 imagens"
+        selection = {
+          tagStatus   = "any",
+          countType   = "imageCountMoreThan",
+          countNumber = 60
+        },
+        action = { type = "expire" }
+      }
+    ]
+  })
+
+  # Evita drift: incorpora a policy que a AWS costuma adicionar para Lambda
+  repository_policy_statements = {
+    lambda_ecr_image_retrieval = {
+      sid    = "LambdaECRImageRetrievalPolicy"
+      effect = "Allow"
+      actions = [
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:SetRepositoryPolicy",
+        "ecr:DeleteRepositoryPolicy",
+        "ecr:GetRepositoryPolicy",
+      ]
+      principals = [
+        {
+          type        = "Service"
+          identifiers = ["lambda.amazonaws.com"]
+        }
+      ]
+      conditions = [
+        {
+          test     = "StringLike"
+          variable = "aws:sourceArn"
+          values = [
+            "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:function:*"
+          ]
+        }
+      ]
+    }
+  }
+}
+
+resource "null_resource" "docker_push" {
+  for_each = {
+    for k, v in local.active_lambdas : k => v
+    if data.external.lambda_build[k].result.deploy_type == "Image"
+  }
+
+  triggers = {
+    source_hash = data.external.lambda_build[each.key].query.source_hash
+  }
+
+  provisioner "local-exec" {
+    command = <<EOT
+      aws ecr get-login-password --region ${data.aws_region.current.name} | docker login --username AWS --password-stdin ${module.ecr[each.key].repository_url}
+      docker build -t ${module.ecr[each.key].repository_url}:latest ${data.external.lambda_build[each.key].result.artifact_path}
+      docker push ${module.ecr[each.key].repository_url}:latest
+    EOT
+  }
+}
+
+# ================================================================================================================
+# 3. MÓDULO DA LAMBDA (ROTEADOR DINÂMICO)
+# ================================================================================================================
+
+module "lambda_function" {
+  source   = "terraform-aws-modules/lambda/aws"
+  version  = "~> 6.0"
+  for_each = local.active_lambdas
+
+  function_name = "${local.name}-${each.key}"
+
+  package_type = data.external.lambda_build[each.key].result.deploy_type == "Image" ? "Image" : "Zip"
+
+  create_package         = false
+  local_existing_package = data.external.lambda_build[each.key].result.deploy_type == "Zip" ? data.external.lambda_build[each.key].result.artifact_path : null
+  image_uri              = data.external.lambda_build[each.key].result.deploy_type == "Image" ? "${module.ecr[each.key].repository_url}:latest" : null
+
+  handler = data.external.lambda_build[each.key].result.handler
+  runtime = data.external.lambda_build[each.key].result.runtime
+
+  memory_size                             = try(each.value.memory_size, 256)
+  timeout                                 = try(each.value.timeout, 120)
+  create_current_version_allowed_triggers = false
+
+  # ==========================================
+  # ADAPTAÇÃO: Mesclando environment com secrets
+  # ==========================================
+  environment_variables = merge(
+    try(each.value.environment, {}),
+    {
+      for env_key, ssm_path in try(each.value.secrets, {}) :
+      env_key => data.aws_ssm_parameter.env_vars["${each.key}-${env_key}"].value
+    }
+  )
+
+  attach_policy_statements = length(try(each.value.policies, {})) > 0
+  policy_statements = {
+    for sid, statement in try(each.value.policies, {}) : sid => {
+      effect    = try(statement.effect, "Allow")
+      actions   = sort(statement.actions)
+      resources = sort(statement.resources)
+    }
+  }
+
+  allowed_triggers = local.api_gateway_enabled && try(each.value.events.api, null) != null ? {
+    apigw = {
+      principal  = "apigateway.amazonaws.com"
+      source_arn = "${var.api_gateway_execution_arn}/*"
+    }
+  } : {}
+
+  depends_on = [null_resource.docker_push]
+}
+
+# ================================================================================================================
+# 3.1. TRIGGERS S3 (ObjectCreated:Put)
+# ================================================================================================================
+
+resource "aws_lambda_permission" "s3_invoke" {
+  for_each = local.s3_event_lambdas
+
+  statement_id  = "AllowS3Invoke-${each.key}"
+  action        = "lambda:InvokeFunction"
+  function_name = module.lambda_function[each.key].lambda_function_name
+  principal     = "s3.amazonaws.com"
+  source_arn    = "arn:aws:s3:::${each.value.bucket}"
+}
+
+resource "aws_s3_bucket_notification" "lambda" {
+  for_each = local.s3_notifications_by_bucket
+
+  bucket = each.key
+
+  dynamic "lambda_function" {
+    for_each = each.value
+    content {
+      lambda_function_arn = module.lambda_function[lambda_function.value.lambda_name].lambda_function_arn
+      events              = lambda_function.value.events
+      filter_prefix       = try(lambda_function.value.prefix, null)
+      filter_suffix       = try(lambda_function.value.suffix, null)
+    }
+  }
+
+  depends_on = [aws_lambda_permission.s3_invoke]
+}
+
+# ================================================================================================================
+# 4. ROTAS E INTEGRAÇÕES DO API GATEWAY
+# ================================================================================================================
+
+resource "aws_apigatewayv2_integration" "api_link" {
+  for_each = local.api_lambdas
+
+  api_id                 = var.api_gateway_id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = module.lambda_function[each.key].lambda_function_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_apigatewayv2_route" "api_route" {
+  for_each = local.api_lambdas
+
+  api_id    = var.api_gateway_id
+  route_key = "${each.value.events.api.method} ${each.value.events.api.path}"
+  target    = "integrations/${aws_apigatewayv2_integration.api_link[each.key].id}"
+}

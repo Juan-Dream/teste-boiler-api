@@ -1,0 +1,7 @@
+{{> project_name_variable }}
+
+variable "lambda_configs" {
+  description = "Configuração completa de cada Lambda (environment, policies, etc)"
+  type        = any
+  default     = {}
+}

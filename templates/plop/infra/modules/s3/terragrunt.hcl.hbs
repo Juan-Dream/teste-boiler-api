@@ -1,0 +1,15 @@
+{{> terragrunt_include }}
+
+inputs = {
+  buckets = {
+    "PLACEHOLDER/EXAMPLE" = {
+        versioning_enabled      = false 
+        object_ownership        = "BucketOwnerEnforced"
+        block_public_acls       = true
+        block_public_policy     = true
+        ignore_public_acls      = true
+        restrict_public_buckets = true
+        lifecycle_rules         = []
+    }
+  }
+}

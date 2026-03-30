@@ -1,0 +1,7 @@
+{
+    "scripts": {
+        "postinstall": "npm install --prefix templates",
+        "config": "npm install && rm -rf .git && python3 scripts/project_config.py",
+        "plop": "npm --prefix templates run plop"
+    }
+}

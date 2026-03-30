@@ -1,0 +1,19 @@
+{{> project_name_variable }}
+
+variable "content_filters" {
+  type = list(object({
+    type            = string
+    input_enabled   = optional(bool)
+    input_action    = optional(string)
+    input_strength  = optional(string)
+    output_enabled  = optional(bool)
+    output_action   = optional(string)
+    output_strength = optional(string)
+  }))
+  default = []
+}
+
+variable "content_tier" {
+  type    = string
+  default = "STANDARD"
+}

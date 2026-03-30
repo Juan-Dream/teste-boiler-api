@@ -1,0 +1,30 @@
+locals {
+  name = var.project_name
+  tags = {
+    app        = "${local.name}-agentic"
+    managed_by = "terraform"
+  }
+}
+
+module "s3_bucket" {
+  for_each = var.buckets
+
+  source  = "terraform-aws-modules/s3-bucket/aws"
+  version = "~> 4.1"
+
+  bucket = lower("${local.name}-${each.key}")
+
+  versioning = {
+    enabled = each.value.versioning_enabled
+  }
+
+  object_ownership = each.value.object_ownership
+
+  block_public_acls       = each.value.block_public_acls
+  block_public_policy     = each.value.block_public_policy
+  ignore_public_acls      = each.value.ignore_public_acls
+  restrict_public_buckets = each.value.restrict_public_buckets
+
+  lifecycle_rule = each.value.lifecycle_rules
+  tags           = local.tags
+}

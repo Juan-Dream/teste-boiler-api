@@ -1,0 +1,7 @@
+{{> project_name_variable }}
+
+variable "allowed_hostnames" {
+  type        = list(string)
+  description = "Lista opcional de hostnames permitidos para o ALB (host_header). Se vazio, aceita qualquer host."
+  default     = []
+}

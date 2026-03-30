@@ -1,0 +1,25 @@
+{{> project_name_variable }}
+
+variable "lambda_configs" {
+  description = "Configuração completa de cada Lambda (environment, policies, etc)"
+  type        = any
+  default     = {}
+}
+
+variable "api_gateway_id" {
+  description = "ID do API Gateway centralizado (Vindo do módulo /apigw)"
+  type        = string
+  default     = ""
+}
+
+variable "api_gateway_execution_arn" {
+  description = "ARN de execução do API Gateway centralizado"
+  type        = string
+  default     = ""
+}
+
+variable "api_gateway_endpoint" {
+  description = "URL base do API Gateway (Vinda do output do módulo apigw)"
+  type        = string
+  default     = ""
+}

@@ -1,0 +1,36 @@
+locals {
+  name = var.project_name
+  tags = {
+    app        = "${local.name}-agentic"
+    managed_by = "terraform"
+  }
+}
+
+resource "aws_bedrock_guardrail" "this" {
+  name                      = "${local.name}-guardrail"
+  blocked_input_messaging   = "Não foi possível processar sua solicitação porque ela viola nossas políticas de segurança e uso responsável."
+  blocked_outputs_messaging = "Response blocked due to policy violation."
+
+  content_policy_config {
+
+    dynamic "filters_config" {
+        for_each = var.content_filters
+        content {
+            type            = filters_config.value.type
+
+            input_enabled   = try(filters_config.value.input_enabled, true)
+            input_action    = try(filters_config.value.input_action, "BLOCK")
+            input_strength  = try(filters_config.value.input_strength, "MEDIUM")
+
+            output_enabled  = try(filters_config.value.output_enabled, false)
+            output_action   = try(filters_config.value.output_action, "NONE")
+            output_strength = try(filters_config.value.output_strength, "NONE")
+        }
+        }
+
+    tier_config {
+      tier_name = var.content_tier
+    }
+  }
+  tags = local.tags
+}

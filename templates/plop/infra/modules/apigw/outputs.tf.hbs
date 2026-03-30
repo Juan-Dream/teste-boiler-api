@@ -1,0 +1,14 @@
+output "api_gateway_id" {
+  description = "ID do API Gateway central (Usado pelas Lambdas para criar rotas)"
+  value       = module.api_gateway.api_id
+}
+
+output "api_gateway_execution_arn" {
+  description = "ARN de execução do API Gateway (Usado para dar permissão de invocação à Lambda)"
+  value       = module.api_gateway.api_execution_arn
+}
+
+output "api_gateway_endpoint" {
+  description = "A URL base pública da sua API"
+  value       = module.api_gateway.api_endpoint
+}

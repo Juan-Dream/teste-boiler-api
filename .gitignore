@@ -1,0 +1,138 @@
+# ==============================================================================
+# SECRETS & ENV VARS
+# ==============================================================================
+.env
+!.env.example
+!.example.env
+*.pem
+*.key
+.aws_test_creds
+
+# ==============================================================================
+# TERRAFORM & TERRAGRUNT
+# ==============================================================================
+# Diretórios locais e caches
+.terraform/
+.terragrunt-cache/
+
+# Arquivos de estado local
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+
+# Arquivos de variáveis locais
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Ignorar o arquivo CLI do terraform
+.terraformrc
+terraform.rc
+
+# Backend e provider
+backend.tf
+provider.tf
+
+# NOTA: O arquivo .terraform.lock.hcl GERALMENTE é commitado para travar as
+# versões dos providers. Se quiser ignorar, descomente a linha abaixo:
+.terraform.lock.hcl
+
+# ==============================================================================
+# PYTHON
+# ==============================================================================
+# Byte-compiled / otimizações
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C ou extensões
+*.so
+
+# Ambientes virtuais
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# Poetry
+.poetry/
+
+# ==============================================================================
+# PYTHON TOOLING (Linter, Testes, Tipagem)
+# ==============================================================================
+# Caches de ferramentas
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Relatórios de testes e coverage
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+nosetests.xml
+TEST*.xml
+
+# ==============================================================================
+# BUILD & PACOTES (Artefatos)
+# ==============================================================================
+build/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ==============================================================================
+# IDEs & EDITORES
+# ==============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ==============================================================================
+# NODE / FRONTEND
+# ==============================================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ==============================================================================
+# MISC & ARQUIVOS GERAIS
+# ==============================================================================
+*.log
+tmp/
+temp/
+docs/_build/
+
+# Bancos de dados locais
+*.sqlite3
+*.db
+
+# ==============================================================================
+# LAMBDA BUILDER
+# ==============================================================================
+
+dist/
+.build_manifest.json

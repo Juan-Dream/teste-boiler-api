@@ -1,0 +1,29 @@
+locals {
+  name       = var.project_name
+  tags = {
+    app        = "${local.name}-agentic"
+    managed_by = "terraform"
+  }
+}
+
+module "api_gateway" {
+  source  = "terraform-aws-modules/apigateway-v2/aws"
+  version = "~> 5.0"
+
+  name          = "${local.name}-api-gateway"
+  description   = "Central API Gateway for project Lambdas"
+  protocol_type = "HTTP"
+
+  # Para o MVP, não vamos usar domínio customizado
+  create_domain_name = false
+
+  # Cria o stage padrão (necessário para a API funcionar)
+  create_stage = true
+
+  cors_configuration = {
+    allow_headers = ["content-type", "authorization"]
+    allow_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allow_origins = ["*"]
+  }
+  tags = local.tags
+}
